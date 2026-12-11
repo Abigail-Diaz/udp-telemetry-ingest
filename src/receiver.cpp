@@ -16,11 +16,11 @@
 
 namespace
 {
-    volatile sig_atomic_t g_stop = 0;
+    volatile sig_atomic_t receiving = true;
 
     void handle_stop_signal(int /*sig*/)
     {
-        g_stop = 1;
+        receiving = false;
     }
 } // namespace
 
@@ -106,46 +106,32 @@ int main(int argc, char *argv[])
     sockaddr_in peer{};
     socklen_t peer_len = sizeof(peer);
 
-    std::atomic<bool> receiving{true};
-
     long int count = 0;
 
     // Continue to receive packets
-    std::thread t1([&]()
-                   {
-        while(receiving)
-        {
-            peer_len = sizeof(peer);
-
-            const ssize_t n = ::recvfrom(
-                fd, buf, sizeof(buf), 0,
-                reinterpret_cast<sockaddr *>(&peer), &peer_len);
-            
-            if (n < 0)
-            {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
-                    {
-                        continue; // No packet within 200ms; loop back and check `receiving`
-                    }
-                std::perror("recvfrom");
-                break;
-            }
-
-            count++;
-        } });
-
-    // Exit early on Ctrl+C / SIGTERM
-    while (g_stop == 0)
+    while (receiving)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        peer_len = sizeof(peer);
+
+        const ssize_t n = ::recvfrom(
+            fd, buf, sizeof(buf), 0,
+            reinterpret_cast<sockaddr *>(&peer), &peer_len);
+
+        if (n < 0)
+        {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+            {
+                continue; // No packet within 200ms; loop back and check `receiving`
+            }
+            std::perror("recvfrom");
+            break;
+        }
+        count++;
     }
-
-    receiving = false;
-
-    t1.join();
 
     ::close(fd);
 
     std::cout << "{\"received\": " << count << "}\n";
+
     return 0;
 }
