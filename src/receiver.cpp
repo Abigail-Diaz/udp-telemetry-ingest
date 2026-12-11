@@ -12,6 +12,8 @@
 #include <iostream>
 #include <cerrno>
 #include <charconv>
+#include <string>
+#include <cstdlib>
 #include <string_view>
 
 namespace
@@ -37,7 +39,9 @@ int get_parsed_port(int argc, char *argv[])
             // 1. Check if the port value argument is missing
             if (i + 1 >= argc)
             {
-                std::cerr << "Error: --port requires a value.\n";
+                std::cerr << "Error: --port requires a value (1-65535).\n"
+                          << "Give a port, for example: --port 6000"
+                          << "\n Or omit --port to use the default(9000).\n";
                 return -1;
             }
 
@@ -51,7 +55,8 @@ int get_parsed_port(int argc, char *argv[])
             // 3. Validate conversion success, full string match, and valid port range
             if (val[0] == '\0' || *end != '\0' || errno == ERANGE || parsed < 1 || parsed > 65535)
             {
-                std::cerr << "Error: Invalid port '" << val << "'. Must be 1-65535.\n";
+                std::cerr << "Error: Invalid port " << val << ". Must be an integer between 1-65535.\n"
+                          << "Omit --port to use the default (9000).\n";
                 return -1;
             }
             port = static_cast<int>(parsed);
@@ -64,6 +69,15 @@ int main(int argc, char *argv[])
 {
     std::signal(SIGINT, handle_stop_signal);
     std::signal(SIGTERM, handle_stop_signal);
+
+    // Obtain port number
+    int port = get_parsed_port(argc, argv);
+    if (port == -1)
+    {
+        return 2; // Exit main with code 2 on bad value
+    }
+    std::cerr << "Starting server on port " << port << "...\n";
+
 
     const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0)
@@ -82,13 +96,6 @@ int main(int argc, char *argv[])
         ::close(fd);
         return 1;
     }
-    // Obtain port number
-    int port = get_parsed_port(argc, argv);
-    if (port == -1)
-    {
-        return 2; // Exit main with code 2 on bad value
-    }
-    std::cerr << "Starting server on port " << port << "...\n";
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -124,7 +131,10 @@ int main(int argc, char *argv[])
                 continue; // No packet within 200ms; loop back and check `receiving`
             }
             std::perror("recvfrom");
-            break;
+            std::cerr << "recvfrom failure. "
+                      << "{\"received\": " << count << "}\n";
+            ::close(fd);
+            return 1;
         }
         count++;
     }
